@@ -89,7 +89,25 @@ button:active:not(:disabled){transform:translateY(2px);box-shadow:inset 0 1px 0 
 .banner.show{display:grid}
 .stats{display:flex;justify-content:space-between;gap:6px;font:400 12px Silkscreen;color:#d9c79a;padding:0 4px;flex-wrap:wrap}
 .note{font:400 12px Silkscreen;color:#a08b5c;text-align:center}
-@media(prefers-reduced-motion:reduce){.flip,.pop,.glow{animation:none}}
+.daily{background:linear-gradient(#1a1240,#0b0822);border:2px solid var(--gold);border-radius:10px;padding:8px 10px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center}
+.daily h2{margin:0;font:400 12px Silkscreen;color:var(--gold)}
+.daily p{margin:0;font:400 20px/1.05 VT323;color:#fff;grid-column:1}
+.daily .rw{grid-row:1/3;grid-column:2;text-align:center;font:700 13px Silkscreen;color:#7cff7c}
+.daily .pb{grid-column:1/3;height:10px;background:#000;border-radius:5px;overflow:hidden;border:1px solid #444}
+.daily .pb i{display:block;height:100%;background:linear-gradient(90deg,#ffcf2e,#7cff7c);transition:width .4s}
+.daily.done{border-color:#7cff7c}
+.daily.done p{color:#7cff7c}
+#jp{position:fixed;inset:0;z-index:50;display:none;place-items:center;background:radial-gradient(circle,#7b27c9ee,#06103aee 70%);cursor:pointer}
+#jp.show{display:grid}
+#jp canvas{position:absolute;inset:0;width:100%;height:100%}
+#jp .box{position:relative;text-align:center;padding:20px}
+#jp .t1{font:700 clamp(30px,10vw,52px)/1.05 Silkscreen;color:#ffcf2e;text-shadow:0 0 18px #ffcf2e,0 4px 0 #8a5a12;animation:jpPulse .35s ease-in-out infinite alternate}
+#jp .t2{font:700 clamp(28px,9vw,46px) Silkscreen;color:#fff;margin-top:14px;text-shadow:0 3px 0 #000}
+#jp .t3{font:400 22px VT323;color:var(--cyan);margin-top:14px}
+@keyframes jpPulse{to{transform:scale(1.08);color:#fff}}
+#toast{position:fixed;left:50%;top:18%;transform:translateX(-50%);z-index:40;background:#0b4d1c;border:3px solid #7cff7c;border-radius:12px;padding:14px 18px;text-align:center;font:700 16px Silkscreen;color:#fff;display:none;max-width:90vw}
+#toast.show{display:block;animation:pop .5s ease-out}
+@media(prefers-reduced-motion:reduce){.flip,.pop,.glow,#jp .t1,#toast.show{animation:none}}
 </style>
 </head>
 <body>
@@ -100,6 +118,7 @@ button:active:not(:disabled){transform:translateY(2px);box-shadow:inset 0 1px 0 
     <button class="ico" id="refill" aria-label="Ingyen játékpénz">+</button>
   </div>
 
+  <div class="daily" id="daily"></div>
   <div class="cab">
     <div class="scr" id="scr">
       <div class="pill" id="pill">játékpénz · 2 PÁR-tól nyer</div>
@@ -139,6 +158,8 @@ button:active:not(:disabled){transform:translateY(2px);box-shadow:inset 0 1px 0 
   <div class="stats" id="stats"></div>
   <div class="note">Csak játékpénz, valódi pénz nincs benne.</div>
 </main>
+<div id="jp" role="dialog" aria-label="Főnyeremény"><canvas id="conf"></canvas><div class="box"><div class="t1" id="jpName"></div><div class="t2" id="jpAmt"></div><div class="t3">koppints a folytatáshoz</div></div></div>
+<div id="toast"></div>
 
 <script>
 {
@@ -146,7 +167,7 @@ const $=id=>document.getElementById(id);
 const SUITS=['♠','♣','♥','♦'],RANKS=['2','3','4','5','6','7','8','9','10','J','Q','K','A'];
 const PAY=[['5 EGYFORMA',600,1],['ROYAL FLÖS',300,1],['SZÍNSOR',80,1],[0],['PÓKER',40],['FULL',12],['FLÖS',9],['SOR',7],['DRILL',5],['2 PÁR',3]];
 const KEY='jollypoker1';
-let S={wallet:15000,credit:2000,bet:100,pot:500,sound:true,st:{hands:0,best:0,gw:0,gl:0}};
+let S={wallet:15000,credit:2000,bet:100,pot:500,sound:true,st:{hands:0,best:0,gw:0,gl:0},daily:null};
 try{const v=JSON.parse(localStorage.getItem(KEY));if(v)S={...S,...v,st:{...S.st,...v.st}}}catch(e){}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
 
@@ -248,7 +269,7 @@ async function deal(){
   if(busy)return;
   if(phase==='idle'){
     if(S.credit<S.bet){beep(120,.3);return}
-    S.credit-=S.bet;S.st.hands++;deck=newDeck();held=[false,false,false,false,false];wins=[];
+    S.credit-=S.bet;S.st.hands++;track('hands',1);deck=newDeck();held=[false,false,false,false,false];wins=[];
     phase='hold';busy=true;hand=[];renderPay();renderCards();renderMeta();
     for(let i=0;i<5;i++){hand[i]=deck.pop();renderCards([i]);beep(500+i*60,.05);await wait(110)}
     // automata tartás-javaslat: a már kész kombinációt megjelöli
@@ -267,13 +288,15 @@ async function deal(){
       if(e.joker&&S.pot>0){
         $('banner').innerHTML='· nyer · nyer ·<br>MINI BÓNUSZ<br>'+fmt(S.pot);$('banner').classList.add('show','pop');
         jingle([660,880,990,1320]);await wait(1600);$('banner').classList.remove('show','pop');
-        const w=S.pot;S.pot=0;busy=false;startGamble('MINI BÓNUSZ',w);return;
+        const w=S.pot;S.pot=0;track('mini',1);busy=false;startGamble('MINI BÓNUSZ',w);return;
       }
       S.pot+=S.bet;renderPay('mini');beep(880,.1);await wait(700);busy=false;renderMeta();return;
     }
     const w=PAY[e.k][1]*S.bet;
-    jingle(e.k<=2?[523,659,784,1046,1318,1568]:[523,659,784]);
-    await wait(900);busy=false;startGamble(PAY[e.k][0],w);
+    track('win',1);track('rank',e.k);
+    if(e.k<=5)await jackpot(PAY[e.k][0],w,e.k);
+    else{jingle([523,659,784]);await wait(900)}
+    busy=false;startGamble(PAY[e.k][0],w);
   }
 }
 function startGamble(name,w){
@@ -304,7 +327,7 @@ async function guess(red){
   renderGamble('flip');
   const col=isRed(c)?'<b class="rd">PIROS</b>':'<b class="bk">FEKETE</b>';
   if(ok){
-    S.st.gw++;G.win*=2;G.step++;
+    S.st.gw++;G.win*=2;G.step++;track('streak',G.step);
     $('msg').innerHTML=`${cardName(c)} ${col} — eltaláltad! ×2`;
     jingle([660,990]);renderGamble();await wait(1000);
     G.hist.push(c);G.cur=null;
@@ -325,7 +348,7 @@ async function guess(red){
 }
 function collect(){
   if(busy||phase!=='gamble')return;
-  S.credit+=G.win;S.st.best=Math.max(S.st.best,G.win);
+  S.credit+=G.win;S.st.best=Math.max(S.st.best,G.win);track('collect',G.win);
   if(G.win)jingle([784,988,1175]);
   endGamble();
 }
@@ -360,7 +383,84 @@ document.addEventListener('keydown',e=>{
   if(e.key==='Enter'||e.key===' '){e.preventDefault();deal()}
 });
 
-renderPay();renderCards();renderMeta();
+/* ---------- napi kihívás ---------- */
+const CH=[
+ {t:'Duplázz 3× egymás után egy körben',type:'streak',goal:3,rw:3000},
+ {t:'Duplázz 4× egymás után egy körben',type:'streak',goal:4,rw:6000},
+ {t:'Nyerj 8 leosztást',type:'win',goal:8,rw:2500},
+ {t:'Üss egy drillt vagy jobbat 3-szor',type:'rank',lim:8,goal:3,rw:3000},
+ {t:'Üss egy fullt vagy jobbat',type:'rank',lim:5,goal:1,rw:4000},
+ {t:'Üss egy sort vagy jobbat 2-szer',type:'rank',lim:7,goal:2,rw:3500},
+ {t:'Játssz le 40 leosztást',type:'hands',goal:40,rw:2000},
+ {t:'Szedj be összesen 10 000 kreditet',type:'collect',goal:10000,rw:3000},
+ {t:'Nyerd meg a mini bónuszt',type:'mini',goal:1,rw:5000}
+];
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate()};
+function daily(){
+  const td=today();
+  if(!S.daily||S.daily.date!==td){
+    let h=0;for(const c of td)h=(h*31+c.charCodeAt(0))>>>0;
+    S.daily={date:td,id:h%CH.length,prog:0,done:false};
+  }
+  return S.daily;
+}
+function renderDaily(){
+  const d=daily(),c=CH[d.id],pct=Math.min(100,d.prog/c.goal*100);
+  $('daily').className='daily'+(d.done?' done':'');
+  $('daily').innerHTML=`<h2>NAPI KIHÍVÁS</h2><div class="rw">${d.done?'KÉSZ':'+'+fmt(c.rw)}</div><p>${c.t}</p><div class="pb"><i style="width:${pct}%"></i></div>`;
+}
+function track(type,val){
+  const d=daily(),c=CH[d.id];
+  if(d.done||c.type!==type)return;
+  if(type==='streak')d.prog=Math.max(d.prog,val);
+  else if(type==='rank'){if(val<=c.lim)d.prog++}
+  else d.prog+=val;
+  if(d.prog>=c.goal){
+    d.done=true;S.credit+=c.rw;
+    toast(`NAPI KIHÍVÁS TELJESÍTVE!<br>+${fmt(c.rw)} kredit`);
+    setTimeout(()=>jingle([784,988,1175,1568]),300);
+  }
+  renderDaily();renderMeta();
+}
+let toastT;
+function toast(h){const t=$('toast');t.innerHTML=h;t.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('show'),2600)}
+
+/* ---------- jackpot-animáció ---------- */
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+function jackpot(name,amt,k){
+  return new Promise(res=>{
+    const jp=$('jp'),cv=$('conf'),ctx=cv.getContext('2d');
+    const big=k<=2,dur=big?6000:3800;
+    jp.classList.add('show');$('jpName').textContent=name;
+    cv.width=innerWidth;cv.height=innerHeight;
+    const cols=['#ffcf2e','#e2202f','#5ff3ef','#7cff7c','#fff','#ff7ad9'];
+    const P=Array.from({length:big?220:120},()=>({x:Math.random()*cv.width,y:-Math.random()*cv.height,vx:(Math.random()-.5)*2,vy:2+Math.random()*4,r:Math.random()*6,s:3+Math.random()*6,c:cols[Math.floor(Math.random()*cols.length)],coin:Math.random()<.35}));
+    const mel=big?[523,659,784,1046,784,1046,1318,1568,1318,1568,2093]:[523,659,784,1046,1318,1046,1318];
+    mel.forEach((f,i)=>beep(f,.16,'square',.07,i*.13));
+    const t0=performance.now();let done=false,raf;
+    function frame(t){
+      const p=Math.min(1,(t-t0)/(dur*.6));
+      $('jpAmt').textContent=fmt(Math.round(amt*(reduce?1:p*p*(3-2*p))));
+      if(!reduce){
+        ctx.clearRect(0,0,cv.width,cv.height);
+        for(const q of P){
+          q.x+=q.vx;q.y+=q.vy;q.r+=.08;if(q.y>cv.height+10){q.y=-10;q.x=Math.random()*cv.width}
+          ctx.save();ctx.translate(q.x,q.y);ctx.rotate(q.r);
+          if(q.coin){ctx.fillStyle='#ffcf2e';ctx.strokeStyle='#8a5a12';ctx.lineWidth=2;ctx.beginPath();ctx.ellipse(0,0,q.s+3,(q.s+3)*Math.abs(Math.cos(q.r*2)),0,0,7);ctx.fill();ctx.stroke()}
+          else{ctx.fillStyle=q.c;ctx.fillRect(-q.s/2,-q.s/4,q.s,q.s/2)}
+          ctx.restore();
+        }
+      }
+      if(t-t0>dur)return end();
+      raf=requestAnimationFrame(frame);
+    }
+    function end(){if(done)return;done=true;cancelAnimationFrame(raf);$('jpAmt').textContent=fmt(amt);jp.classList.remove('show');jp.onclick=null;ctx.clearRect(0,0,cv.width,cv.height);res()}
+    setTimeout(()=>jp.onclick=end,600);
+    raf=requestAnimationFrame(frame);
+  });
+}
+
+renderDaily();renderPay();renderCards();renderMeta();
 }
 </script>
 </body>
